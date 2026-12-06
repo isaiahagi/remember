@@ -12,10 +12,15 @@ from typing import Any, Iterable, Optional, Union
 from . import vectors
 from .extract import Candidate, Extraction, build_messages, heuristic_extract, parse_llm_output
 from .llm import LLMClient, LLMError
+from .safety import detect_secret
 from .store import MemoryItem, Store
 from .textutil import fts_query, jaccard, normalize
 
 log = logging.getLogger("remember")
+
+
+class SecretDetected(ValueError):
+    """Raised when a memory looks like a password, key or card number (pass allow_secrets=True to override)."""
 
 MAX_CONTENT = 2000
 RRF_K = 60
@@ -49,7 +54,8 @@ class Memory:
     def __init__(self, path: Optional[str] = None, *, namespace: str = "default",
                  llm: Optional[LLMClient] = None, embed_model: Optional[str] = None,
                  extract_model: Optional[str] = None, extract: str = "auto",
-                 min_similarity: float = 0.3, dup_similarity: float = 0.92, dup_jaccard: float = 0.8):
+                 min_similarity: float = 0.3, dup_similarity: float = 0.92, dup_jaccard: float = 0.8,
+                 block_secrets: bool = True):
         self.store = Store(path or default_db_path())
         self.namespace = namespace
         self.llm = llm
@@ -59,6 +65,7 @@ class Memory:
         self.min_similarity = min_similarity
         self.dup_similarity = dup_similarity
         self.dup_jaccard = dup_jaccard
+        self.block_secrets = block_secrets
 
     def close(self) -> None:
         self.store.close()
@@ -97,8 +104,12 @@ class Memory:
     # ---- write --------------------------------------------------------
     def add(self, content: str, *, namespace: Optional[str] = None, kind: str = "fact",
             importance: float = 0.5, source: Optional[str] = None, dedupe: bool = True,
-            ttl_days: Optional[float] = None) -> MemoryItem:
+            ttl_days: Optional[float] = None, allow_secrets: bool = False) -> MemoryItem:
         """Store a memory. ttl_days makes it expire (and stop being recalled) after that many days."""
+        if self.block_secrets and not allow_secrets:
+            kind_found = detect_secret(content)
+            if kind_found:
+                raise SecretDetected(f"refusing to store what looks like a {kind_found}; pass allow_secrets=True to override")
         return self._add(content, namespace, kind, importance, source, dedupe, ttl_days)[0]
 
     def _add(self, content: str, namespace: Optional[str], kind: str, importance: float,
@@ -272,6 +283,10 @@ class Memory:
             if it and it.namespace == ns and self.store.delete(mid):
                 events.append({"action": "deleted", "memory": it.to_dict()})
         for c in ex.candidates:
+            found = detect_secret(c.text) if self.block_secrets else None
+            if found:
+                events.append({"action": "skipped", "reason": f"looks like a {found}", "memory": {"content": "[redacted]"}})
+                continue
             target = self.store.get(c.replaces) if c.replaces else None
             if target is None and c.slot:
                 target = self.store.find_prefix(ns, c.slot)

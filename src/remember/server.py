@@ -173,7 +173,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(200, {"deleted": True}) if mem.delete(mid) else self._json(404, {"error": "not found"})
         except AmbiguousId as e:
             return self._json(409, {"error": str(e)})
-        except (ValueError, TypeError) as e:
+        except (ValueError, TypeError) as e:      # includes SecretDetected
             return self._json(400, {"error": str(e)})
         self._json(405, {"error": "method not allowed"})
 

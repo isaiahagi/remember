@@ -46,6 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
     a = sub.add_parser("add", help="store a memory"); a.add_argument("content")
     a.add_argument("--kind", default="fact", choices=["fact", "preference", "event", "note"])
     a.add_argument("--importance", type=float, default=0.5)
+    a.add_argument("--allow-secrets", action="store_true", help="store even if it looks like a password/key")
     a.add_argument("--ttl-days", type=float, help="forget this automatically after N days")
     s = sub.add_parser("search", help="find relevant memories"); s.add_argument("query")
     s.add_argument("-k", "--limit", type=int, default=5)
@@ -89,7 +90,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     except AmbiguousId as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    except (ValueError, OSError) as e:
+    except (ValueError, OSError) as e:      # includes SecretDetected
         print(f"error: {e}", file=sys.stderr)
         return 1
     finally:
@@ -100,7 +101,7 @@ def _run(args: argparse.Namespace, mem: Memory) -> int:
     j = args.json
     if args.cmd == "add":
         _print_items([mem.add(args.content, kind=args.kind, importance=args.importance, source="cli",
-                                ttl_days=args.ttl_days).to_dict()], j)
+                                ttl_days=args.ttl_days, allow_secrets=args.allow_secrets).to_dict()], j)
     elif args.cmd == "search":
         _print_items([r.to_dict() for r in mem.search(args.query, limit=args.limit)], j)
     elif args.cmd == "recall":
