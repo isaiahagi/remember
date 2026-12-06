@@ -50,8 +50,17 @@ CREATE TABLE IF NOT EXISTS history (
     ts        REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_hist_mem ON history(memory_id);
-PRAGMA user_version = 1;
 """
+
+# Schema upgrades, applied in order to databases whose PRAGMA user_version is lower.
+# Version 1 is the base SCHEMA above; never edit an entry once released, add a new one.
+MIGRATIONS: dict[int, str] = {}
+LATEST_VERSION = 1 + len(MIGRATIONS)
+
+
+class SchemaTooNew(RuntimeError):
+    pass
+
 
 UPDATABLE = {"content", "kind", "importance", "source", "namespace"}
 
@@ -96,6 +105,19 @@ class Store:
             self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        with self._lock:
+            ver = self._db.execute("PRAGMA user_version").fetchone()[0] or 1
+            if ver > LATEST_VERSION:
+                raise SchemaTooNew(f"{self.path} has schema v{ver}; this build understands up to v{LATEST_VERSION}. "
+                                   "Upgrade remember.")
+            for v in sorted(MIGRATIONS):
+                if v > ver:
+                    self._db.executescript(f"BEGIN; {MIGRATIONS[v]}; PRAGMA user_version = {v}; COMMIT;")
+                    ver = v
+            self._db.execute(f"PRAGMA user_version = {ver}")
 
     def close(self) -> None:
         with self._lock:
