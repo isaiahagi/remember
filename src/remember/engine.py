@@ -360,6 +360,23 @@ class Memory:
                 f.write(json.dumps(it.to_dict(), ensure_ascii=False) + "\n")
         return len(items)
 
+    def export_markdown(self, path: str, namespace: Optional[str] = None) -> int:
+        """Human-readable dump, grouped by namespace and kind. One-way: use JSONL to round-trip."""
+        items = self.store.list(None if namespace in (None, "*") else namespace, limit=10**9, order="important")
+        groups: dict[str, dict[str, list[MemoryItem]]] = {}
+        for it in items:
+            groups.setdefault(it.namespace, {}).setdefault(it.kind, []).append(it)
+        lines = ["# Memories", ""]
+        for ns, kinds in sorted(groups.items()):
+            lines += [f"## {ns}", ""]
+            for kind, its in sorted(kinds.items()):
+                lines += [f"### {kind}", ""]
+                lines += [f"- {m.content}  <!-- {m.id} -->" for m in its]
+                lines.append("")
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(lines))
+        return len(items)
+
     def import_jsonl(self, path: str) -> int:
         n = 0
         with open(path, encoding="utf-8") as f:

@@ -93,3 +93,13 @@ def test_cli_doctor_with_fake_server(tmp_path, capsys):
         up.shutdown()
     rc, out = run(tmp_path / "d.db", "--base-url", "http://127.0.0.1:9/v1", "doctor", capsys=capsys)
     assert rc == 1 and "unreachable" in out
+
+
+def test_cli_markdown_export(tmp_path, capsys):
+    db = tmp_path / "m.db"
+    run(db, "add", "The user prefers dark mode", "--kind", "preference", capsys=capsys)
+    run(db, "add", "The user lives in Oslo", capsys=capsys)
+    rc, out = run(db, "export", str(tmp_path / "mem.md"), capsys=capsys)
+    text = (tmp_path / "mem.md").read_text(encoding="utf-8")
+    assert "(md)" in out and "### preference" in text and "- The user lives in Oslo" in text
+    assert run(db, "export", str(tmp_path / "x.txt"), "--format", "md", capsys=capsys)[0] == 0

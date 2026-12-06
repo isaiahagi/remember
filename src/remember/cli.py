@@ -59,7 +59,8 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser("rm", help="delete memories"); r.add_argument("ids", nargs="+")
     c = sub.add_parser("clear", help="delete every memory in the namespace"); c.add_argument("--yes", action="store_true")
     o = sub.add_parser("observe", help="extract and store facts from text"); o.add_argument("text")
-    x = sub.add_parser("export", help="write memories to JSONL"); x.add_argument("path")
+    x = sub.add_parser("export", help="write memories to JSONL (or Markdown with --format md)"); x.add_argument("path")
+    x.add_argument("--format", choices=["jsonl", "md"], help="default: md if the path ends in .md, else jsonl")
     i = sub.add_parser("import", help="load memories from JSONL"); i.add_argument("path")
     cs = sub.add_parser("consolidate", help="merge near-duplicate memories")
     cs.add_argument("--dry-run", action="store_true"); cs.add_argument("--threshold", type=float)
@@ -151,7 +152,10 @@ def _run(args: argparse.Namespace, mem: Memory) -> int:
         else:
             print("\n".join(f"{e['action']}: {e['memory']['content']}" for e in evs) or "(nothing worth remembering)")
     elif args.cmd == "export":
-        print(f"exported {mem.export_jsonl(args.path, mem.namespace if args.namespace != 'default' else None)} memories")
+        scope = mem.namespace if args.namespace != "default" else None
+        fmt = args.format or ("md" if args.path.lower().endswith(".md") else "jsonl")
+        n = mem.export_markdown(args.path, scope) if fmt == "md" else mem.export_jsonl(args.path, scope)
+        print(f"exported {n} memories ({fmt})")
     elif args.cmd == "import":
         print(f"imported {mem.import_jsonl(args.path)} memories")
     elif args.cmd == "consolidate":
