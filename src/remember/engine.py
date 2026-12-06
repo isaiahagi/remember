@@ -169,6 +169,10 @@ class Memory:
     def delete(self, memory_id: str) -> bool:
         return self.store.delete(memory_id)
 
+    def stats(self) -> dict[str, Any]:
+        """Counts by kind/namespace, embedding coverage, database size."""
+        return self.store.stats()
+
     def purge_expired(self) -> int:
         """Permanently delete memories whose TTL has passed."""
         return self.store.purge_expired()

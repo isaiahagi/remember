@@ -189,3 +189,11 @@ def test_ttl_survives_migration_from_v1(tmp_path):
     s = Store(p)
     assert s.get("x").expires_at is None and s.get("x").content == "legacy memory"
     s.close()
+
+
+def test_stats(mem):
+    assert mem.stats()["total"] == 0
+    mem.add("likes tea", kind="preference"); mem.add("lives in Rome", namespace="b", ttl_days=3)
+    st = mem.stats()
+    assert st["total"] == 2 and st["by_kind"] == {"preference": 1, "fact": 1}
+    assert st["by_namespace"] == {"default": 1, "b": 1} and st["with_expiry"] == 1 and st["db_bytes"] > 0

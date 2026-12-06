@@ -287,6 +287,17 @@ class Store:
             return [(r["id"], r["content"]) for r in self._db.execute(
                 "SELECT id, content FROM memories WHERE embedding IS NULL OR embed_model IS NOT ?", (model,))]
 
+    def stats(self) -> dict[str, Any]:
+        with self._lock:
+            q = lambda sql, *a: self._db.execute(sql, a).fetchall()  # noqa: E731
+            total, oldest, newest, embedded, expiring = q(
+                "SELECT COUNT(*), MIN(created_at), MAX(updated_at), COUNT(embedding), COUNT(expires_at) FROM memories")[0]
+            size = os.path.getsize(self.path) if self.path != ":memory:" and os.path.exists(self.path) else 0
+            return {"total": total, "oldest": oldest, "newest": newest, "with_embeddings": embedded,
+                    "with_expiry": expiring, "db_bytes": size,
+                    "by_kind": {r[0]: r[1] for r in q("SELECT kind, COUNT(*) FROM memories GROUP BY kind")},
+                    "by_namespace": {r[0]: r[1] for r in q("SELECT namespace, COUNT(*) FROM memories GROUP BY namespace")}}
+
     def history(self, mid: str) -> list[dict[str, Any]]:
         with self._lock:
             return [dict(r) for r in self._db.execute(
