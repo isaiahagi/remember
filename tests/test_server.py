@@ -178,3 +178,23 @@ def test_ollama_native_api_chat_gets_memory(stack):
     path, sent, _ = Upstream.seen[-1]
     assert path == "/api/chat"                    # origin-root path, not /v1/api/chat
     assert "Neovim" in sent["messages"][0]["content"]
+
+
+def test_recall_query_uses_previous_turn_for_short_followups():
+    from remember.server import recall_query
+    msgs = [{"role": "user", "content": "Tell me about my guitar collection please"},
+            {"role": "assistant", "content": "You own two."},
+            {"role": "user", "content": "which is older?"}]
+    assert "guitar" in recall_query(msgs)
+    long_followup = msgs[:-1] + [{"role": "user", "content": "Please plan a full week of meals for my family of five"}]
+    assert "guitar" not in recall_query(long_followup)
+    assert recall_query([{"role": "system", "content": "x"}]) == ""
+
+
+def test_short_followup_finds_memory_via_previous_turn(stack):
+    srv, mem = stack
+    mem.add("The user owns a vintage Gibson guitar", importance=0.8)
+    call(srv, "POST", "/v1/chat/completions", {"model": "m", "messages": [
+        {"role": "user", "content": "Tell me about my guitar"}, {"role": "assistant", "content": "Sure."},
+        {"role": "user", "content": "how old is it?"}]})
+    assert "Gibson" in Upstream.seen[-1][1]["messages"][0]["content"]

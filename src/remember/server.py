@@ -30,6 +30,18 @@ HOP = {"connection", "keep-alive", "transfer-encoding", "content-length", "te", 
        "proxy-authenticate", "proxy-authorization", "host", "content-encoding"}
 
 
+def recall_query(messages: list[dict[str, Any]], short_words: int = 8) -> str:
+    """Text to search memory with: the last user message, plus the one before it when the last is a short
+    follow-up ("what about the second one?") that would match nothing on its own."""
+    users = [_text_of(m.get("content")) for m in messages if m.get("role") == "user"]
+    users = [u for u in users if u.strip()]
+    if not users:
+        return ""
+    if len(users[-1].split()) < short_words and len(users) > 1:
+        return users[-2] + "\n" + users[-1]
+    return users[-1]
+
+
 def inject_memory(messages: list[dict[str, Any]], block: str) -> list[dict[str, Any]]:
     """Return a copy of messages with the memory block merged into the system prompt."""
     msgs = [dict(m) for m in messages]
@@ -192,7 +204,7 @@ class Handler(BaseHTTPRequestHandler):
         user_text = next((_text_of(m.get("content")) for m in reversed(msgs) if m.get("role") == "user"), "")
         if not disabled and user_text.strip():
             try:
-                block = mem.recall(user_text, namespace=ns, limit=self.server.recall_limit)
+                block = mem.recall(recall_query(msgs), namespace=ns, limit=self.server.recall_limit)
                 if block:
                     body["messages"] = inject_memory(msgs, block)
                     raw = json.dumps(body).encode()
