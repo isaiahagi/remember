@@ -61,6 +61,12 @@ def build_parser() -> argparse.ArgumentParser:
     o = sub.add_parser("observe", help="extract and store facts from text"); o.add_argument("text")
     x = sub.add_parser("export", help="write memories to JSONL"); x.add_argument("path")
     i = sub.add_parser("import", help="load memories from JSONL"); i.add_argument("path")
+    cs = sub.add_parser("consolidate", help="merge near-duplicate memories")
+    cs.add_argument("--dry-run", action="store_true"); cs.add_argument("--threshold", type=float)
+    pr = sub.add_parser("prune", help="delete stale, unimportant, never-recalled memories and expired ones")
+    pr.add_argument("--older-than-days", type=float, help="age threshold for stale memories")
+    pr.add_argument("--max-importance", type=float, default=0.4)
+    pr.add_argument("--dry-run", action="store_true")
     sub.add_parser("reindex", help="(re)compute embeddings for all memories")
     sub.add_parser("stats", help="counts per namespace")
 
@@ -145,6 +151,18 @@ def _run(args: argparse.Namespace, mem: Memory) -> int:
         print(f"exported {mem.export_jsonl(args.path, mem.namespace if args.namespace != 'default' else None)} memories")
     elif args.cmd == "import":
         print(f"imported {mem.import_jsonl(args.path)} memories")
+    elif args.cmd == "consolidate":
+        res = mem.consolidate(dry_run=args.dry_run, threshold=args.threshold)
+        for r in res:
+            print(f"{'would merge' if args.dry_run else 'merged'}: '{r['removed']['content']}' -> '{r['kept']['content']}'")
+        print(f"{len(res)} duplicate(s) {'found' if args.dry_run else 'merged'}")
+    elif args.cmd == "prune":
+        n_exp = 0 if args.dry_run else mem.purge_expired()
+        victims = mem.prune(older_than_days=args.older_than_days, max_importance=args.max_importance,
+                            dry_run=args.dry_run) if args.older_than_days is not None else []
+        for m in victims:
+            print(f"{'would delete' if args.dry_run else 'deleted'}: {m.id}  {m.content}")
+        print(f"{len(victims)} stale, {n_exp} expired")
     elif args.cmd == "reindex":
         print(f"embedded {mem.reindex()} memories")
     elif args.cmd == "stats":

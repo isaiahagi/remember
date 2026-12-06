@@ -169,6 +169,42 @@ class Memory:
     def delete(self, memory_id: str) -> bool:
         return self.store.delete(memory_id)
 
+    def consolidate(self, *, namespace: Optional[str] = None, threshold: Optional[float] = None,
+                    dry_run: bool = False) -> list[dict[str, Any]]:
+        """Merge near-duplicate memories that slipped in (e.g. imported or added with dedupe=False).
+        The more important (then newer) one survives and inherits the max importance and access count."""
+        thr = threshold if threshold is not None else self.dup_jaccard
+        ns = None if namespace == "*" else self._ns(namespace)
+        items = self.store.list(ns, limit=10**9, order="important")
+        gone: set[str] = set()
+        merged: list[dict[str, Any]] = []
+        for it in items:
+            if it.id in gone:
+                continue
+            for mid, _ in self.store.fts(fts_query(it.content), it.namespace, 25):
+                other = self.store.get(mid)
+                if other is None or other.id == it.id or other.id in gone or other.namespace != it.namespace:
+                    continue
+                if normalize(other.content) == normalize(it.content) or jaccard(other.content, it.content) >= thr:
+                    merged.append({"kept": it.to_dict(), "removed": other.to_dict()})
+                    gone.add(other.id)
+                    if not dry_run:
+                        self.store.update(it.id, importance=max(it.importance, other.importance))
+                        self.store.delete(other.id)
+        return merged
+
+    def prune(self, *, older_than_days: float, max_importance: float = 0.4, namespace: Optional[str] = None,
+              dry_run: bool = False) -> list[MemoryItem]:
+        """Delete memories that were never recalled, are old, and are not important."""
+        cutoff = time.time() - older_than_days * 86400
+        ns = None if namespace == "*" else self._ns(namespace)
+        victims = [m for m in self.store.list(ns, limit=10**9, order="oldest")
+                   if m.created_at < cutoff and m.importance <= max_importance and m.access_count == 0]
+        if not dry_run:
+            for m in victims:
+                self.store.delete(m.id)
+        return victims
+
     def stats(self) -> dict[str, Any]:
         """Counts by kind/namespace, embedding coverage, database size."""
         return self.store.stats()

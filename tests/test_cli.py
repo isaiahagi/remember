@@ -46,3 +46,17 @@ def test_cli_stats_output(tmp_path, capsys):
     assert "memories: 1" in out and "expiring: 1" in out and "by kind:" in out
     _, out = run(db, "--json", "stats", capsys=capsys)
     assert json.loads(out)["total"] == 1
+
+
+def test_cli_consolidate_and_prune(tmp_path, capsys):
+    db = tmp_path / "cp.db"
+    from remember import Memory
+    with Memory(str(db)) as m:
+        m.add("The user plays classical guitar", dedupe=False)
+        m.add("The user plays classical guitar daily", dedupe=False)
+    _, out = run(db, "consolidate", "--dry-run", capsys=capsys)
+    assert "1 duplicate(s) found" in out
+    _, out = run(db, "consolidate", capsys=capsys)
+    assert "1 duplicate(s) merged" in out
+    _, out = run(db, "prune", "--older-than-days", "1", capsys=capsys)
+    assert "0 stale" in out

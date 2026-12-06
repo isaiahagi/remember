@@ -197,3 +197,35 @@ def test_stats(mem):
     st = mem.stats()
     assert st["total"] == 2 and st["by_kind"] == {"preference": 1, "fact": 1}
     assert st["by_namespace"] == {"default": 1, "b": 1} and st["with_expiry"] == 1 and st["db_bytes"] > 0
+
+
+def test_consolidate_merges_duplicates_keeps_important(mem):
+    a = mem.add("The user plays classical guitar", importance=0.4)
+    b = mem.add("The user plays classical guitar daily", importance=0.9, dedupe=False)
+    mem.add("The user lives in Oslo")
+    dry = mem.consolidate(dry_run=True)
+    assert len(dry) == 1 and mem.store.count() == 3            # dry run changes nothing
+    res = mem.consolidate()
+    assert len(res) == 1 and mem.store.count() == 2
+    survivor = [m for m in mem.list() if "guitar" in m.content][0]
+    assert survivor.id == b.id and survivor.importance == 0.9
+    assert mem.get(a.id) is None
+
+
+def test_consolidate_never_crosses_namespaces(mem):
+    mem.add("The user plays classical guitar", namespace="a")
+    mem.add("The user plays classical guitar", namespace="b", dedupe=False)
+    assert mem.consolidate(namespace="*") == []
+
+
+def test_prune_only_old_unimportant_never_recalled(mem):
+    old = time.time() - 100 * 86400
+    keep_imp = mem.store.insert("old but important fact", importance=0.9, created_at=old)
+    keep_new = mem.store.insert("fresh trivia", importance=0.1)
+    used = mem.store.insert("old trivia that was recalled", importance=0.1, created_at=old)
+    mem.store.touch([used.id])
+    victim = mem.store.insert("old unused trivia", importance=0.1, created_at=old)
+    assert [m.id for m in mem.prune(older_than_days=30, dry_run=True)] == [victim.id]
+    assert mem.store.count() == 4
+    mem.prune(older_than_days=30)
+    assert mem.get(victim.id) is None and all(mem.get(i.id) for i in (keep_imp, keep_new, used))
