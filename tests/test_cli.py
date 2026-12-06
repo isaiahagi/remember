@@ -70,3 +70,26 @@ def test_cli_repair_and_backup(tmp_path, capsys):
     rc, out = run(db, "backup", str(tmp_path / "bk.db"), capsys=capsys)
     assert rc == 0 and (tmp_path / "bk.db").exists()
     assert run(db, "backup", str(tmp_path / "bk.db"), capsys=capsys)[0] == 1   # exists -> error
+
+
+def test_cli_doctor_without_model_server(tmp_path, capsys):
+    rc, out = run(tmp_path / "d.db", "doctor", capsys=capsys)
+    assert rc == 0 and "database integrity" in out and "no model server configured" in out
+
+
+def test_cli_doctor_with_fake_server(tmp_path, capsys):
+    import threading
+    from http.server import HTTPServer
+    from test_server import Upstream
+    up = HTTPServer(("127.0.0.1", 0), Upstream)
+    threading.Thread(target=up.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{up.server_port}/v1"
+    try:
+        rc, out = run(tmp_path / "d.db", "--base-url", url, "--extract-model", "fake-model", "doctor", capsys=capsys)
+        assert rc == 0 and "reachable, 1 model(s)" in out and "extract model 'fake-model' available" in out
+        rc, out = run(tmp_path / "d.db", "--base-url", url, "--extract-model", "nope", "doctor", capsys=capsys)
+        assert rc == 1 and "FAIL" in out
+    finally:
+        up.shutdown()
+    rc, out = run(tmp_path / "d.db", "--base-url", "http://127.0.0.1:9/v1", "doctor", capsys=capsys)
+    assert rc == 1 and "unreachable" in out

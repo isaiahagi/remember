@@ -67,6 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--older-than-days", type=float, help="age threshold for stale memories")
     pr.add_argument("--max-importance", type=float, default=0.4)
     pr.add_argument("--dry-run", action="store_true")
+    sub.add_parser("doctor", help="diagnose setup: database, model server, models")
     sub.add_parser("repair", help="check integrity and rebuild the search index")
     sub.add_parser("backup", help="write a consistent copy of the database").add_argument("path")
     sub.add_parser("reindex", help="(re)compute embeddings for all memories")
@@ -165,6 +166,8 @@ def _run(args: argparse.Namespace, mem: Memory) -> int:
         for m in victims:
             print(f"{'would delete' if args.dry_run else 'deleted'}: {m.id}  {m.content}")
         print(f"{len(victims)} stale, {n_exp} expired")
+    elif args.cmd == "doctor":
+        return _doctor(mem)
     elif args.cmd == "repair":
         before = mem.check()
         left = mem.repair()
@@ -202,6 +205,42 @@ def _run(args: argparse.Namespace, mem: Memory) -> int:
         finally:
             srv.server_close()
     return 0
+
+
+def _doctor(mem: Memory) -> int:
+    import sqlite3
+    ok = True
+
+    def line(good: bool, msg: str) -> None:
+        nonlocal ok
+        ok &= good
+        print(("ok   " if good else "FAIL ") + msg)
+
+    line(True, f"sqlite {sqlite3.sqlite_version} with FTS5, database {mem.store.path}")
+    problems = mem.check()
+    line(not problems, "database integrity" + (": " + "; ".join(problems) if problems else ""))
+    line(True, f"{mem.store.count()} memories in namespace-wide total")
+    if mem.llm is None:
+        print("info no model server configured (--base-url); keyword search and rule-based extraction only")
+        return 0 if ok else 1
+    try:
+        models = mem.llm.list_models()
+        line(True, f"model server {mem.llm.base_url} reachable, {len(models)} model(s)")
+        for label, name in (("extract model", mem.extract_model), ("embed model", mem.embed_model)):
+            if name:
+                found = any(m == name or m.split(":")[0] == name.split(":")[0] for m in models)
+                line(found, f"{label} '{name}' " + ("available" if found else f"not listed; have: {', '.join(models[:8])}"))
+    except Exception as e:  # noqa: BLE001 - report anything
+        line(False, f"model server unreachable: {e}")
+        return 1
+    if mem.embed_model:
+        try:
+            dim = len(mem.llm.embed(["ping"], mem.embed_model)[0])
+            line(True, f"embeddings work ({dim} dimensions)")
+        except Exception as e:  # noqa: BLE001
+            line(False, f"embedding call failed: {e}")
+    return 0 if ok else 1
+
 
 
 if __name__ == "__main__":

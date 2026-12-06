@@ -39,6 +39,16 @@ class LLMClient:
         except (urllib.error.URLError, OSError, ValueError) as e:
             raise LLMError(f"{self.base_url}{path}: {e}") from e
 
+    def list_models(self) -> list[str]:
+        req = urllib.request.Request(self.base_url + "/models",
+                                     headers={"Authorization": f"Bearer {self.api_key}"} if self.api_key else {})
+        try:
+            with urllib.request.urlopen(req, timeout=min(self.timeout, 10)) as r:
+                data = json.loads(r.read())
+            return [m["id"] for m in data.get("data", [])]
+        except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError) as e:
+            raise LLMError(f"{self.base_url}/models: {e}") from e
+
     def chat(self, messages: list[dict[str, Any]], model: str, temperature: float = 0.0,
              max_tokens: int = 512) -> str:
         data = self._post("/chat/completions", {"model": model, "messages": messages, "stream": False,
