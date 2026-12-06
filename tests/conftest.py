@@ -44,3 +44,13 @@ def mem(tmp_path):
 @pytest.fixture
 def fake_llm():
     return FakeLLM()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_user_config(tmp_path, monkeypatch):
+    """Never let a developer's real ~/.remember or REMEMBER_* env leak into tests."""
+    for k in ("REMEMBER_DB", "REMEMBER_NAMESPACE", "REMEMBER_BASE_URL", "REMEMBER_EMBED_MODEL",
+              "REMEMBER_EXTRACT_MODEL", "REMEMBER_API_KEY", "REMEMBER_UPSTREAM"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("REMEMBER_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("REMEMBER_CONFIG", str(tmp_path / "no-config.json"))

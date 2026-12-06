@@ -9,6 +9,7 @@ import os
 import sys
 from typing import Any, Optional
 
+from .config import load_config
 from .engine import Memory, default_db_path
 from .llm import LLMClient
 from .store import AmbiguousId
@@ -29,16 +30,17 @@ def _print_items(items: list[dict[str, Any]], as_json: bool) -> None:
         print(f"{d['id']}  [{d['kind']}, {d['importance']:.1f}, {_fmt_time(d['updated_at'])}]{extra}\n    {d['content']}")
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(cfg: Optional[dict] = None) -> argparse.ArgumentParser:
+    cfg = cfg or {}
     p = argparse.ArgumentParser(prog="remember", description="Offline persistent memory for local LLMs.")
-    p.add_argument("--db", help=f"database path (default: $REMEMBER_DB or {default_db_path()})")
-    p.add_argument("-n", "--namespace", default=os.environ.get("REMEMBER_NAMESPACE", "default"),
+    p.add_argument("--db", default=cfg.get("db"), help=f"database path (default: $REMEMBER_DB or {default_db_path()})")
+    p.add_argument("-n", "--namespace", default=os.environ.get("REMEMBER_NAMESPACE") or cfg.get("namespace", "default"),
                    help="memory namespace, e.g. a user or agent name (default: default)")
-    p.add_argument("--base-url", default=os.environ.get("REMEMBER_BASE_URL"),
+    p.add_argument("--base-url", default=os.environ.get("REMEMBER_BASE_URL") or cfg.get("base_url"),
                    help="local model server: ollama | lmstudio | llamacpp | http://host:port/v1")
-    p.add_argument("--embed-model", default=os.environ.get("REMEMBER_EMBED_MODEL"),
+    p.add_argument("--embed-model", default=os.environ.get("REMEMBER_EMBED_MODEL") or cfg.get("embed_model"),
                    help="embedding model for semantic search (optional)")
-    p.add_argument("--extract-model", default=os.environ.get("REMEMBER_EXTRACT_MODEL"),
+    p.add_argument("--extract-model", default=os.environ.get("REMEMBER_EXTRACT_MODEL") or cfg.get("extract_model"),
                    help="model used to extract facts automatically (optional)")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -84,13 +86,18 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--host", default="127.0.0.1"); v.add_argument("--port", type=int, default=8765)
     v.add_argument("--extract", default="auto", choices=["auto", "llm", "heuristic", "off"])
     v.add_argument("--recall-limit", type=int, default=5)
-    v.add_argument("--api-key", default=os.environ.get("REMEMBER_API_KEY"),
+    v.add_argument("--api-key", default=os.environ.get("REMEMBER_API_KEY") or cfg.get("api_key"),
                    help="require this key (Authorization: Bearer / X-Remember-Key); strongly advised with --host 0.0.0.0")
     return p
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    args = build_parser().parse_args(argv)
+    try:
+        cfg = load_config()
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    args = build_parser(cfg).parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.cmd == "serve" else logging.WARNING,
                         format="%(asctime)s %(name)s %(message)s")
     if args.cmd == "serve" and not args.base_url:
