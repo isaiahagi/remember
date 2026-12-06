@@ -99,6 +99,14 @@ _RULES: list[tuple[re.Pattern, str, str, str, float, Optional[str]]] = [
     (re.compile(r"\bi(?: really| absolutely)? (love|like|enjoy|prefer|hate|dislike) ([\w &.'’,-]{2,50})", re.I), "The user {0}s {1}.", "preference", "", 0.6, None),
     (re.compile(r"\bi(?:'m| am) allergic to ([\w ,&'’-]{2,40})", re.I), "The user is allergic to {0}.", "fact", "", 0.95, None),
     (re.compile(r"\bi(?:'m| am) (?:working on|building) ([\w &.'’,-]{3,60})", re.I), "The user is working on {0}.", "fact", "", 0.6, None),
+    (re.compile(r"\bmy birthday is ([\w ,]{3,25})", re.I), "The user's birthday is {0}.", "fact", "", 0.8, "The user's birthday is"),
+    (re.compile(rf"\b(?i:my (dog|cat|wife|husband|partner|girlfriend|boyfriend|brother|sister|mom|dad|son|daughter|boss|friend) "
+                rf"(?:is )?(?:called|named)) ({_NAME})"), "The user's {0} is named {1}.", "fact", "", 0.7, None),
+    (re.compile(r"\bi(?:'m| am) (?:a |an )?(vegetarian|vegan|pescatarian|diabetic|left-handed|colou?rblind)", re.I), "The user is {0}.", "fact", "", 0.9, None),
+    (re.compile(r"\bi (?:don't|do not|dont) (like|eat|drink|use|want) ([\w &'’-]{2,40})", re.I), "The user does not {0} {1}.", "preference", "", 0.6, None),
+    (re.compile(r"\bi speak ([\w ,&]{3,40})", re.I), "The user speaks {0}.", "fact", "", 0.6, None),
+    (re.compile(r"\bi(?:'m| am) learning ([\w &.'’+#-]{2,40})", re.I), "The user is learning {0}.", "fact", "", 0.6, None),
+    (re.compile(r"\bi use ([\w &.'’+#-]{2,30}) (?:for|to) ([\w &.'’,-]{3,40})", re.I), "The user uses {0} for {1}.", "fact", "", 0.5, None),
 ]
 _REMEMBER = re.compile(r"^\s*(?:please\s+)?(?:remember|don'?t forget|keep in mind|note)(?: that| this:?)?[:,]?\s+(.{4,300})$", re.I)
 _SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
@@ -121,7 +129,7 @@ def heuristic_extract(user_text: str) -> Extraction:
             groups = [g.strip(" .,!") for g in hit.groups()]
             if any(len(g) < 2 for g in groups):
                 continue
-            if tpl.startswith("The user {0}s"):          # love -> loves
+            if tpl.startswith(("The user {0}s", "The user's {0} is named", "The user does not {0}")):   # normalise verb/relation
                 groups[0] = groups[0].lower()
             out.append(Candidate(tpl.format(*groups), kind, imp, slot=slot))
             break

@@ -96,3 +96,31 @@ def test_observe_falls_back_to_heuristics_when_llm_down(tmp_path):
 def test_observe_off(tmp_path):
     with Memory(str(tmp_path / "o.db"), extract="off") as mem:
         assert mem.observe("My name is Sam") == []
+
+
+import pytest
+
+
+@pytest.mark.parametrize("said,expected", [
+    ("My birthday is March 3rd", "The user's birthday is March 3rd."),
+    ("My dog is named Rex", "The user's dog is named Rex."),
+    ("my Wife is called Anna", "The user's wife is named Anna."),
+    ("I'm vegetarian", "The user is vegetarian."),
+    ("I don't eat shellfish", "The user does not eat shellfish."),
+    ("I speak English and Spanish", "The user speaks English and Spanish."),
+    ("I'm learning Rust", "The user is learning Rust."),
+    ("I use Obsidian for notes", "The user uses Obsidian for notes."),
+])
+def test_more_heuristic_rules(said, expected):
+    assert texts(heuristic_extract(said)) == [expected]
+
+
+def test_heuristic_ignores_look_alikes():
+    for s in ["My dog is very cute", "I'm a bit tired", "Should I speak to her?", "I use it daily"]:
+        assert texts(heuristic_extract(s)) == [], s
+
+
+def test_birthday_slot_is_replaced_not_duplicated(mem):
+    mem.observe("My birthday is May 1")
+    mem.observe("Sorry, my birthday is May 2")
+    assert [m.content for m in mem.list()] == ["The user's birthday is May 2."]
