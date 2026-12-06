@@ -103,3 +103,16 @@ def test_cli_markdown_export(tmp_path, capsys):
     text = (tmp_path / "mem.md").read_text(encoding="utf-8")
     assert "(md)" in out and "### preference" in text and "- The user lives in Oslo" in text
     assert run(db, "export", str(tmp_path / "x.txt"), "--format", "md", capsys=capsys)[0] == 0
+
+
+def test_cli_kind_and_namespace_filters(tmp_path, capsys):
+    db = tmp_path / "f.db"
+    run(db, "add", "The user prefers dark mode", "--kind", "preference", capsys=capsys)
+    run(db, "-n", "bob", "add", "bob prefers light mode", "--kind", "preference", capsys=capsys)
+    run(db, "add", "The user mode of transport is bike", capsys=capsys)
+    _, out = run(db, "--json", "search", "mode", "--kind", "preference", capsys=capsys)
+    assert [d["content"] for d in json.loads(out)] == ["The user prefers dark mode"]
+    _, out = run(db, "--json", "search", "mode", "--all", "--kind", "preference", capsys=capsys)
+    assert len(json.loads(out)) == 2
+    _, out = run(db, "--json", "list", "--kind", "fact", "--order", "oldest", capsys=capsys)
+    assert len(json.loads(out)) == 1

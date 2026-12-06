@@ -50,9 +50,13 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--ttl-days", type=float, help="forget this automatically after N days")
     s = sub.add_parser("search", help="find relevant memories"); s.add_argument("query")
     s.add_argument("-k", "--limit", type=int, default=5)
+    s.add_argument("--kind", choices=["fact", "preference", "event", "note"])
+    s.add_argument("--all", action="store_true", help="search every namespace")
     sub.add_parser("recall", help="print the block that would be injected into a prompt").add_argument("query")
     l = sub.add_parser("list", help="list memories"); l.add_argument("--limit", type=int, default=50)
     l.add_argument("--all", action="store_true", help="every namespace")
+    l.add_argument("--kind", choices=["fact", "preference", "event", "note"])
+    l.add_argument("--order", choices=["recent", "oldest", "important"], default="recent")
     sub.add_parser("get", help="show one memory with its history").add_argument("id")
     e = sub.add_parser("edit", help="edit a memory"); e.add_argument("id")
     e.add_argument("content", nargs="?"); e.add_argument("--kind"); e.add_argument("--importance", type=float)
@@ -113,11 +117,13 @@ def _run(args: argparse.Namespace, mem: Memory) -> int:
         _print_items([mem.add(args.content, kind=args.kind, importance=args.importance, source="cli",
                                 ttl_days=args.ttl_days, allow_secrets=args.allow_secrets).to_dict()], j)
     elif args.cmd == "search":
-        _print_items([r.to_dict() for r in mem.search(args.query, limit=args.limit)], j)
+        _print_items([r.to_dict() for r in mem.search(args.query, limit=args.limit, kind=args.kind,
+                                                      namespace="*" if args.all else None)], j)
     elif args.cmd == "recall":
         print(mem.recall(args.query) or "(nothing relevant)")
     elif args.cmd == "list":
-        _print_items([m.to_dict() for m in mem.list(namespace="*" if args.all else None, limit=args.limit)], j)
+        _print_items([m.to_dict() for m in mem.list(namespace="*" if args.all else None, kind=args.kind,
+                                                    limit=args.limit, order=args.order)], j)
     elif args.cmd == "get":
         it = mem.get(args.id)
         if not it:
