@@ -148,10 +148,15 @@ def _run(args: argparse.Namespace, mem: Memory) -> int:
     elif args.cmd == "reindex":
         print(f"embedded {mem.reindex()} memories")
     elif args.cmd == "stats":
-        rows = mem.store.namespaces()
-        print(json.dumps(dict(rows)) if j else "\n".join(f"{n}: {c}" for n, c in rows) or "(empty)")
-        if not j:
-            print(f"db: {mem.store.path}")
+        st = mem.stats()
+        if j:
+            print(json.dumps(st, indent=2))
+        else:
+            print(f"db: {mem.store.path}  ({st['db_bytes'] / 1024:.0f} KiB)")
+            print(f"memories: {st['total']}  (embedded: {st['with_embeddings']}, expiring: {st['with_expiry']})")
+            print("by kind:      " + (", ".join(f"{k}={v}" for k, v in st["by_kind"].items()) or "-"))
+            print("by namespace: " + (", ".join(f"{k}={v}" for k, v in st["by_namespace"].items()) or "-"))
+            print(f"oldest: {_fmt_time(st['oldest'])}   newest: {_fmt_time(st['newest'])}")
     elif args.cmd == "serve":
         from .server import serve
         srv = serve(mem, args.upstream, args.host, args.port, recall_limit=args.recall_limit,

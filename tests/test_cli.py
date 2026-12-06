@@ -37,3 +37,12 @@ def test_cli_full_lifecycle(tmp_path, capsys):
     rc, out = run(db, "clear", "--yes", capsys=capsys)
     assert "deleted 1" in out
     assert "(no memories)" in run(db, "list", capsys=capsys)[1]
+
+
+def test_cli_stats_output(tmp_path, capsys):
+    db = tmp_path / "s.db"
+    run(db, "add", "likes tea", "--ttl-days", "5", capsys=capsys)
+    _, out = run(db, "stats", capsys=capsys)
+    assert "memories: 1" in out and "expiring: 1" in out and "by kind:" in out
+    _, out = run(db, "--json", "stats", capsys=capsys)
+    assert json.loads(out)["total"] == 1
