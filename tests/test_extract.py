@@ -124,3 +124,11 @@ def test_birthday_slot_is_replaced_not_duplicated(mem):
     mem.observe("My birthday is May 1")
     mem.observe("Sorry, my birthday is May 2")
     assert [m.content for m in mem.list()] == ["The user's birthday is May 2."]
+
+
+def test_rules_fill_in_what_the_llm_missed_without_duplicating(tmp_path):
+    llm = FakeLLM(reply=json.dumps({"memories": [{"text": "The user is named Sam"}], "forget": []}))
+    with Memory(str(tmp_path / "u.db"), llm=llm, extract_model="m") as mem:
+        mem.observe("My name is Sam and my dog is named Rex")
+        contents = sorted(m.content for m in mem.list())
+        assert contents == ["The user is named Sam", "The user's dog is named Rex."]   # name not stored twice

@@ -14,7 +14,7 @@ from .extract import Candidate, Extraction, build_messages, heuristic_extract, p
 from .llm import LLMClient, LLMError
 from .safety import detect_secret
 from .store import MemoryItem, Store
-from .textutil import fts_query, jaccard, normalize
+from .textutil import content_tokens, fts_query, jaccard, normalize
 
 log = logging.getLogger("remember")
 
@@ -323,8 +323,15 @@ class Memory:
                 log.warning("LLM extraction failed (%s)", e)
                 if self.extract_mode == "llm":
                     return []
+        rules = heuristic_extract(text)
         if ex is None:
-            ex = heuristic_extract(text)
+            ex = rules
+        else:   # small models miss things: add rule hits the model did not already cover
+            covered = {t for c in ex.candidates for t in content_tokens(c.text)}
+            for h in rules.candidates:
+                toks = set(content_tokens(h.text))
+                if toks and len(toks & covered) / len(toks) < 0.6:
+                    ex.candidates.append(h)
         return self._apply(ex, ns, source)
 
     def _apply(self, ex: Extraction, ns: str, source: Optional[str]) -> list[dict[str, Any]]:
