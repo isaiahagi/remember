@@ -23,6 +23,7 @@ from .llm import resolve_base_url
 from .store import AmbiguousId
 
 log = logging.getLogger("remember.server")
+MAX_BODY = 16 * 1024 * 1024   # bytes; requests larger than this get 413
 HOP = {"connection", "keep-alive", "transfer-encoding", "content-length", "te", "trailer", "upgrade",
        "proxy-authenticate", "proxy-authorization", "host", "content-encoding"}
 
@@ -35,6 +36,12 @@ def inject_memory(messages: list[dict[str, Any]], block: str) -> list[dict[str, 
     else:
         msgs.insert(0, {"role": "system", "content": block})
     return msgs
+
+
+class BadRequest(Exception):
+    def __init__(self, msg: str, status: int = 400):
+        super().__init__(msg)
+        self.status = status
 
 
 class Server(ThreadingHTTPServer):
@@ -62,7 +69,12 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- plumbing -----------------------------------------------------
     def _body(self) -> bytes:
-        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise BadRequest("invalid Content-Length")
+        if n < 0 or n > MAX_BODY:
+            raise BadRequest(f"body too large (limit {MAX_BODY} bytes)", 413)
         return self.rfile.read(n) if n else b""
 
     def _json(self, status: int, obj: Any) -> None:
@@ -94,6 +106,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/v1/chat/completions" and method == "POST":
                 return self._chat()
             return self._forward(method, self.path, self._body())
+        except BadRequest as e:
+            self.close_connection = True      # unread body may still be on the wire
+            self._json(e.status, {"error": str(e)})
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
         except Exception as e:  # never kill the server on a bad request

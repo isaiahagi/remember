@@ -131,3 +131,18 @@ def test_rest_crud_and_namespaces(stack):
     assert call(srv, "GET", f"/memories/{mid}")[0] == 404
     assert call(srv, "POST", "/memories", {"content": ""})[0] == 400
     assert call(srv, "GET", "/health")[1]["ok"] is True
+
+
+def test_oversized_body_rejected_with_413(stack):
+    srv, _ = stack
+    c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=10)
+    c.putrequest("POST", "/memories"); c.putheader("Content-Length", str(10**9)); c.endheaders()
+    r = c.getresponse()
+    assert r.status == 413 and b"too large" in r.read()
+
+
+def test_garbage_content_length_rejected(stack):
+    srv, _ = stack
+    c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=10)
+    c.putrequest("POST", "/memories"); c.putheader("Content-Length", "abc"); c.endheaders()
+    assert c.getresponse().status == 400
