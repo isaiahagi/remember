@@ -46,6 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
     a = sub.add_parser("add", help="store a memory"); a.add_argument("content")
     a.add_argument("--kind", default="fact", choices=["fact", "preference", "event", "note"])
     a.add_argument("--importance", type=float, default=0.5)
+    a.add_argument("--ttl-days", type=float, help="forget this automatically after N days")
     s = sub.add_parser("search", help="find relevant memories"); s.add_argument("query")
     s.add_argument("-k", "--limit", type=int, default=5)
     sub.add_parser("recall", help="print the block that would be injected into a prompt").add_argument("query")
@@ -96,7 +97,8 @@ def main(argv: Optional[list[str]] = None) -> int:
 def _run(args: argparse.Namespace, mem: Memory) -> int:
     j = args.json
     if args.cmd == "add":
-        _print_items([mem.add(args.content, kind=args.kind, importance=args.importance, source="cli").to_dict()], j)
+        _print_items([mem.add(args.content, kind=args.kind, importance=args.importance, source="cli",
+                                ttl_days=args.ttl_days).to_dict()], j)
     elif args.cmd == "search":
         _print_items([r.to_dict() for r in mem.search(args.query, limit=args.limit)], j)
     elif args.cmd == "recall":

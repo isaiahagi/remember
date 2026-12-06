@@ -96,11 +96,14 @@ class Memory:
 
     # ---- write --------------------------------------------------------
     def add(self, content: str, *, namespace: Optional[str] = None, kind: str = "fact",
-            importance: float = 0.5, source: Optional[str] = None, dedupe: bool = True) -> MemoryItem:
-        return self._add(content, namespace, kind, importance, source, dedupe)[0]
+            importance: float = 0.5, source: Optional[str] = None, dedupe: bool = True,
+            ttl_days: Optional[float] = None) -> MemoryItem:
+        """Store a memory. ttl_days makes it expire (and stop being recalled) after that many days."""
+        return self._add(content, namespace, kind, importance, source, dedupe, ttl_days)[0]
 
     def _add(self, content: str, namespace: Optional[str], kind: str, importance: float,
-             source: Optional[str], dedupe: bool = True) -> tuple[MemoryItem, str]:
+             source: Optional[str], dedupe: bool = True,
+             ttl_days: Optional[float] = None) -> tuple[MemoryItem, str]:
         content = " ".join(content.split())[:MAX_CONTENT]
         if not content:
             raise ValueError("memory content is empty")
@@ -116,7 +119,8 @@ class Memory:
                 if not exact and vec is not None:
                     self.store.set_embedding(dup.id, vec, self.embed_model)  # type: ignore[arg-type]
                 return upd, ("duplicate" if exact else "updated")  # type: ignore[return-value]
-        item = self.store.insert(content, ns, kind, importance, source)
+        expires = time.time() + ttl_days * 86400 if ttl_days else None
+        item = self.store.insert(content, ns, kind, importance, source, expires_at=expires)
         if vec is not None:
             self.store.set_embedding(item.id, vec, self.embed_model)  # type: ignore[arg-type]
         return item, "added"
@@ -153,6 +157,10 @@ class Memory:
 
     def delete(self, memory_id: str) -> bool:
         return self.store.delete(memory_id)
+
+    def purge_expired(self) -> int:
+        """Permanently delete memories whose TTL has passed."""
+        return self.store.purge_expired()
 
     def clear(self, namespace: Optional[str] = None) -> int:
         return self.store.clear(namespace)

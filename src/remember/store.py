@@ -54,7 +54,9 @@ CREATE INDEX IF NOT EXISTS idx_hist_mem ON history(memory_id);
 
 # Schema upgrades, applied in order to databases whose PRAGMA user_version is lower.
 # Version 1 is the base SCHEMA above; never edit an entry once released, add a new one.
-MIGRATIONS: dict[int, str] = {}
+MIGRATIONS: dict[int, str] = {
+    2: "ALTER TABLE memories ADD COLUMN expires_at REAL",
+}
 LATEST_VERSION = 1 + len(MIGRATIONS)
 
 
@@ -62,7 +64,7 @@ class SchemaTooNew(RuntimeError):
     pass
 
 
-UPDATABLE = {"content", "kind", "importance", "source", "namespace"}
+UPDATABLE = {"content", "kind", "importance", "source", "namespace", "expires_at"}
 
 
 @dataclass
@@ -77,12 +79,13 @@ class MemoryItem:
     updated_at: float = 0.0
     last_accessed: Optional[float] = None
     access_count: int = 0
+    expires_at: Optional[float] = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
-_COLS = "id, content, namespace, kind, importance, source, created_at, updated_at, last_accessed, access_count"
+_COLS = "id, content, namespace, kind, importance, source, created_at, updated_at, last_accessed, access_count, expires_at"
 
 
 def _row_to_item(r: sqlite3.Row) -> MemoryItem:
@@ -115,7 +118,12 @@ class Store:
                                    "Upgrade remember.")
             for v in sorted(MIGRATIONS):
                 if v > ver:
-                    self._db.executescript(f"BEGIN; {MIGRATIONS[v]}; PRAGMA user_version = {v}; COMMIT;")
+                    try:
+                        with self._db:
+                            self._db.execute(MIGRATIONS[v])
+                    except sqlite3.OperationalError as e:      # column already there (legacy/unversioned db)
+                        if "duplicate column" not in str(e):
+                            raise
                     ver = v
             self._db.execute(f"PRAGMA user_version = {ver}")
 
@@ -126,15 +134,16 @@ class Store:
     # ---- writes -------------------------------------------------------
     def insert(self, content: str, namespace: str = "default", kind: str = "fact",
                importance: float = 0.5, source: Optional[str] = None,
-               created_at: Optional[float] = None, id: Optional[str] = None) -> MemoryItem:
+               created_at: Optional[float] = None, id: Optional[str] = None,
+               expires_at: Optional[float] = None) -> MemoryItem:
         now = time.time()
         ts = created_at if created_at is not None else now
         mid = id or uuid.uuid4().hex[:12]
         with self._lock, self._db:
             self._db.execute(
-                "INSERT INTO memories(id, namespace, content, kind, importance, source, created_at, updated_at)"
-                " VALUES (?,?,?,?,?,?,?,?)",
-                (mid, namespace, content, kind, float(importance), source, ts, ts),
+                "INSERT INTO memories(id, namespace, content, kind, importance, source, created_at, updated_at, expires_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?)",
+                (mid, namespace, content, kind, float(importance), source, ts, ts, expires_at),
             )
             self._log(mid, "add", None, content)
         return self.get(mid)  # type: ignore[return-value]
@@ -176,6 +185,15 @@ class Store:
             for r in rows:
                 self._log(r["id"], "delete", r["content"], None)
             self._db.execute("DELETE FROM memories" + where, args)
+            return len(rows)
+
+    def purge_expired(self) -> int:
+        with self._lock, self._db:
+            rows = self._db.execute("SELECT id, content FROM memories WHERE expires_at IS NOT NULL AND expires_at <= ?",
+                                    (time.time(),)).fetchall()
+            for r in rows:
+                self._log(r["id"], "expire", r["content"], None)
+                self._db.execute("DELETE FROM memories WHERE id=?", (r["id"],))
             return len(rows)
 
     def find_prefix(self, namespace: str, prefix: str) -> Optional[MemoryItem]:
@@ -246,8 +264,9 @@ class Store:
         if not match:
             return []
         sql = ("SELECT m.id, bm25(memories_fts) AS s FROM memories_fts "
-               "JOIN memories m ON m.seq = memories_fts.rowid WHERE memories_fts MATCH ?")
-        args: list[Any] = [match]
+               "JOIN memories m ON m.seq = memories_fts.rowid WHERE memories_fts MATCH ? "
+               "AND (m.expires_at IS NULL OR m.expires_at > ?)")
+        args: list[Any] = [match, time.time()]
         if namespace:
             sql += " AND m.namespace=?"; args.append(namespace)
         sql += " ORDER BY s LIMIT ?"; args.append(limit)
@@ -255,8 +274,9 @@ class Store:
             return [(r["id"], -r["s"]) for r in self._db.execute(sql, args)]
 
     def embeddings(self, namespace: Optional[str], model: str) -> list[tuple[str, bytes]]:
-        sql = "SELECT id, embedding FROM memories WHERE embedding IS NOT NULL AND embed_model=?"
-        args: list[Any] = [model]
+        sql = ("SELECT id, embedding FROM memories WHERE embedding IS NOT NULL AND embed_model=? "
+               "AND (expires_at IS NULL OR expires_at > ?)")
+        args: list[Any] = [model, time.time()]
         if namespace:
             sql += " AND namespace=?"; args.append(namespace)
         with self._lock:

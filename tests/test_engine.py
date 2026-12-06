@@ -167,3 +167,25 @@ def test_edit_clears_stale_embedding(tmp_path):
         m.update(it.id, content="completely different words")
         rows = m.store.embeddings("default", "fake")
         assert len(rows) == 1       # re-embedded for the new content
+
+
+def test_ttl_hides_then_purges_expired(mem):
+    it = mem.add("The user has a dentist appointment on Friday", ttl_days=1)
+    assert mem.search("dentist")
+    mem.store.update(it.id, expires_at=time.time() - 5)          # time passes
+    assert mem.search("dentist") == []                            # no longer recalled
+    assert mem.get(it.id) is not None                             # but still manageable until purged
+    assert mem.purge_expired() == 1 and mem.get(it.id) is None
+    assert mem.store.history(it.id)[-1]["event"] == "expire"
+
+
+def test_ttl_survives_migration_from_v1(tmp_path):
+    import sqlite3
+    from remember.store import SCHEMA, Store
+    p = str(tmp_path / "old.db")
+    db = sqlite3.connect(p); db.executescript(SCHEMA)
+    db.execute("INSERT INTO memories(id,content,created_at,updated_at) VALUES('x','legacy memory',1,1)")
+    db.commit(); db.close()
+    s = Store(p)
+    assert s.get("x").expires_at is None and s.get("x").content == "legacy memory"
+    s.close()
