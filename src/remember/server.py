@@ -258,4 +258,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve(memory: Memory, upstream: str, host: str = "127.0.0.1", port: int = 8765, **kw: Any) -> Server:
+    expired = memory.purge_expired()
+    if expired:
+        log.info("purged %d expired memories", expired)
     return Server((host, port), memory, upstream, **kw)

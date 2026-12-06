@@ -198,3 +198,15 @@ def test_short_followup_finds_memory_via_previous_turn(stack):
         {"role": "user", "content": "Tell me about my guitar"}, {"role": "assistant", "content": "Sure."},
         {"role": "user", "content": "how old is it?"}]})
     assert "Gibson" in Upstream.seen[-1][1]["messages"][0]["content"]
+
+
+def test_serve_purges_expired_memories_on_startup(tmp_path):
+    import time
+    mem = Memory(str(tmp_path / "p.db"))
+    it = mem.add("The user has a meeting at noon", ttl_days=1)
+    mem.store.update(it.id, expires_at=time.time() - 10)
+    srv = serve(mem, "http://127.0.0.1:9/v1", port=0)
+    try:
+        assert mem.get(it.id) is None
+    finally:
+        srv.server_close(); mem.close()
