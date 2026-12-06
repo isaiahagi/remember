@@ -76,10 +76,26 @@ remember export backup.jsonl      remember import backup.jsonl
 remember clear --yes              remember stats
 ```
 
-Global flags: `--db`, `-n/--namespace`, `--base-url`, `--embed-model`, `--extract-model`, `--json`.
-Env: `REMEMBER_DB`, `REMEMBER_HOME`, `REMEMBER_NAMESPACE`, `REMEMBER_BASE_URL`, `REMEMBER_EMBED_MODEL`, `REMEMBER_EXTRACT_MODEL`.
+Keeping it healthy:
+
+```powershell
+remember consolidate --dry-run     # merge near-duplicates
+remember prune --older-than-days 90   # drop old, unimportant, never-recalled memories (and expired ones)
+remember add "Dentist Friday" --ttl-days 7   # memories can expire on their own
+remember backup memory-backup.db   remember repair   remember doctor
+remember export notes.md           # human-readable dump (use .jsonl to round-trip)
+```
+
+Global flags: `--db`, `-n/--namespace`, `--base-url`, `--embed-model`, `--extract-model`, `--json`, `--log-level`.
+Env: `REMEMBER_DB`, `REMEMBER_HOME`, `REMEMBER_NAMESPACE`, `REMEMBER_BASE_URL`, `REMEMBER_EMBED_MODEL`,
+`REMEMBER_EXTRACT_MODEL`, `REMEMBER_API_KEY`. Or put the same settings in `~/.remember/config.json`
+(flag > env > config; see [config.py](src/remember/config.py)).
 
 REST API on the same server: `GET/POST /memories`, `GET/PATCH/DELETE /memories/{id}`, `POST /search`, `GET /health`.
+Use `remember serve --api-key ...` to require a key on everything except `/health`.
+
+**MCP**: `remember mcp` runs a stdio MCP server (search, recall, add, update, delete, list) for Claude Desktop,
+Cursor and similar. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) for runtimes, front ends and code samples.
 
 ## How it works
 
@@ -93,14 +109,18 @@ REST API on the same server: `GET/POST /memories`, `GET/PATCH/DELETE /memories/{
   allergies and "remember that ...".
 - **De-duplication**: identical or near-identical memories merge rather than pile up.
 - **Footprint**: no resident model, no background loops. Memory use is a SQLite connection; vector search loads
-  only the embeddings of the namespace being queried.
+  only the embeddings of the namespace being queried. On the author's Windows desktop (`benchmarks/bench.py`,
+  20,000 memories): search p50 2.4 ms, `recall` p50 1.8 ms, 4.6 MB on disk; cosine top-50 over 20,000 768-dim
+  vectors 37 ms with numpy. Your numbers will vary.
 
 More detail in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Privacy and safety
 
 - Nothing leaves your machine except requests to the model server you configure. The proxy binds to `127.0.0.1`.
-- The proxy has **no authentication**. Don't bind it to `0.0.0.0` on an untrusted network.
+- Authentication is off by default (localhost only). If you bind beyond localhost, set `--api-key`; the CLI warns if you don't.
+- Passwords, API keys, tokens, card numbers and SSNs are refused (automatic extraction skips them; `add` needs
+  `--allow-secrets`). It's a best-effort pattern guard, not a guarantee. The database itself is **not encrypted**.
 - Memories are injected into the system prompt as notes. A malicious message the user pastes could try to plant a
   memory that steers later chats; review with `remember list` and delete anything unwanted.
 
@@ -109,7 +129,10 @@ More detail in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Extraction quality depends on your local model; 3B models miss things and occasionally invent. Tune with `--extract-model`.
 - Only the user's message is mined for facts, not assistant replies or tool output.
 - Vector search is brute-force cosine: measured ~15 ms for 2,000 × 768-dim vectors in pure Python (extrapolates to ~0.4 s at 50k; numpy is much faster). Keyword search over 20k memories took ~1 ms. Not designed for millions.
-- No memory expiry/consolidation yet; use `remember list --all` and `rm`.
+- Consolidation is lexical (word overlap), not semantic; it merges near-identical wording, not paraphrases.
+- Keyword-only retrieval misses pure paraphrases (measured recall@3 = 0.80 on our small labelled set in
+  `tests/test_retrieval_quality.py`); add an embedding model to cover them. The embedding path has only been tested with a fake server.
+- Not verified against LM Studio, llama.cpp or specific front ends yet; see the status column in the integrations guide.
 
 ## Development
 
