@@ -79,6 +79,7 @@ def build_parser(cfg: Optional[dict] = None) -> argparse.ArgumentParser:
     sub.add_parser("doctor", help="diagnose setup: database, model server, models")
     sub.add_parser("repair", help="check integrity and rebuild the search index")
     sub.add_parser("backup", help="write a consistent copy of the database").add_argument("path")
+    sub.add_parser("mcp", help="run as an MCP server over stdio (for Claude Desktop, Cursor, ...)")
     sub.add_parser("reindex", help="(re)compute embeddings for all memories")
     sub.add_parser("stats", help="counts per namespace")
 
@@ -197,6 +198,9 @@ def _run(args: argparse.Namespace, mem: Memory) -> int:
     elif args.cmd == "backup":
         mem.backup(args.path)
         print(f"backed up to {args.path}")
+    elif args.cmd == "mcp":
+        from .mcp import McpServer
+        McpServer(mem).run()
     elif args.cmd == "reindex":
         print(f"embedded {mem.reindex()} memories")
     elif args.cmd == "stats":
