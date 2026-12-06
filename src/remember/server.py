@@ -9,6 +9,7 @@ Binds to 127.0.0.1 by default. Nothing leaves your machine except calls to the u
 """
 from __future__ import annotations
 
+import hmac
 import http.client
 import json
 import logging
@@ -48,11 +49,13 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, addr: tuple[str, int], memory: Memory, upstream: str, *, recall_limit: int = 5):
+    def __init__(self, addr: tuple[str, int], memory: Memory, upstream: str, *, recall_limit: int = 5,
+                 api_key: Optional[str] = None):
         super().__init__(addr, Handler)
         self.memory = memory
         self.upstream = urllib.parse.urlsplit(resolve_base_url(upstream))
         self.recall_limit = recall_limit
+        self.api_key = api_key
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="remember-extract")
 
     def server_close(self) -> None:
@@ -89,6 +92,14 @@ class Handler(BaseHTTPRequestHandler):
         return (self.headers.get("X-Remember-Namespace") or (q or {}).get("namespace", [None])[0]
                 or (body or {}).get("namespace") or (body or {}).get("user") or self.server.memory.namespace)
 
+    def _authorized(self) -> bool:
+        key = self.server.api_key
+        if not key:
+            return True
+        auth = self.headers.get("Authorization") or ""
+        given = self.headers.get("X-Remember-Key") or (auth[7:] if auth.lower().startswith("bearer ") else "")
+        return hmac.compare_digest(given.encode(), key.encode())
+
     def do_GET(self) -> None: self._route("GET")
     def do_POST(self) -> None: self._route("POST")
     def do_PATCH(self) -> None: self._route("PATCH")
@@ -100,7 +111,9 @@ class Handler(BaseHTTPRequestHandler):
         path, q = url.path.rstrip("/") or "/", urllib.parse.parse_qs(url.query)
         try:
             if path == "/health":
-                return self._json(200, {"ok": True, "memories": self.server.memory.store.count()})
+                return self._json(200, {"ok": True})
+            if not self._authorized():
+                return self._json(401, {"error": "missing or invalid API key (Authorization: Bearer <key> or X-Remember-Key)"})
             if path == "/memories" or path.startswith("/memories/") or path == "/search":
                 return self._rest(method, path, q)
             if path == "/v1/chat/completions" and method == "POST":

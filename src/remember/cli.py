@@ -69,6 +69,8 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--host", default="127.0.0.1"); v.add_argument("--port", type=int, default=8765)
     v.add_argument("--extract", default="auto", choices=["auto", "llm", "heuristic", "off"])
     v.add_argument("--recall-limit", type=int, default=5)
+    v.add_argument("--api-key", default=os.environ.get("REMEMBER_API_KEY"),
+                   help="require this key (Authorization: Bearer / X-Remember-Key); strongly advised with --host 0.0.0.0")
     return p
 
 
@@ -151,7 +153,11 @@ def _run(args: argparse.Namespace, mem: Memory) -> int:
             print(f"db: {mem.store.path}")
     elif args.cmd == "serve":
         from .server import serve
-        srv = serve(mem, args.upstream, args.host, args.port, recall_limit=args.recall_limit)
+        srv = serve(mem, args.upstream, args.host, args.port, recall_limit=args.recall_limit,
+                    api_key=args.api_key)
+        if args.host not in ("127.0.0.1", "localhost", "::1") and not args.api_key:
+            print("warning: listening beyond localhost without --api-key; anyone on the network can read your memories",
+                  file=sys.stderr)
         print(f"remember proxy on http://{args.host}:{args.port}/v1  ->  {srv.upstream.geturl()}\n"
               f"memories: {mem.store.path}  (Ctrl+C to stop)")
         try:

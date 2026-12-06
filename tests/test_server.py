@@ -146,3 +146,24 @@ def test_garbage_content_length_rejected(stack):
     c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=10)
     c.putrequest("POST", "/memories"); c.putheader("Content-Length", "abc"); c.endheaders()
     assert c.getresponse().status == 400
+
+
+def test_api_key_protects_rest_and_proxy(tmp_path):
+    Upstream.seen = []
+    up = HTTPServer(("127.0.0.1", 0), Upstream)
+    threading.Thread(target=up.serve_forever, daemon=True).start()
+    mem = Memory(str(tmp_path / "k.db"), extract="off")
+    srv = serve(mem, f"http://127.0.0.1:{up.server_port}/v1", port=0, api_key="s3cret")
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        assert call(srv, "GET", "/health")[0] == 200
+        assert call(srv, "GET", "/memories")[0] == 401
+        assert call(srv, "GET", "/memories", headers={"Authorization": "Bearer wrong"})[0] == 401
+        assert call(srv, "GET", "/memories", headers={"Authorization": "Bearer s3cret"})[0] == 200
+        assert call(srv, "GET", "/memories", headers={"X-Remember-Key": "s3cret"})[0] == 200
+        chat = {"model": "m", "messages": [{"role": "user", "content": "hi"}]}
+        assert call(srv, "POST", "/v1/chat/completions", chat)[0] == 401
+        assert Upstream.seen == []                       # nothing reached the model without the key
+        assert call(srv, "POST", "/v1/chat/completions", chat, {"Authorization": "Bearer s3cret"})[0] == 200
+    finally:
+        srv.shutdown(); srv.server_close(); up.shutdown(); mem.close()
