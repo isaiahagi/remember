@@ -67,6 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--older-than-days", type=float, help="age threshold for stale memories")
     pr.add_argument("--max-importance", type=float, default=0.4)
     pr.add_argument("--dry-run", action="store_true")
+    sub.add_parser("backup", help="write a consistent copy of the database").add_argument("path")
     sub.add_parser("reindex", help="(re)compute embeddings for all memories")
     sub.add_parser("stats", help="counts per namespace")
 
@@ -163,6 +164,9 @@ def _run(args: argparse.Namespace, mem: Memory) -> int:
         for m in victims:
             print(f"{'would delete' if args.dry_run else 'deleted'}: {m.id}  {m.content}")
         print(f"{len(victims)} stale, {n_exp} expired")
+    elif args.cmd == "backup":
+        mem.backup(args.path)
+        print(f"backed up to {args.path}")
     elif args.cmd == "reindex":
         print(f"embedded {mem.reindex()} memories")
     elif args.cmd == "stats":

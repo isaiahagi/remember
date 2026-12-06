@@ -287,6 +287,17 @@ class Store:
             return [(r["id"], r["content"]) for r in self._db.execute(
                 "SELECT id, content FROM memories WHERE embedding IS NULL OR embed_model IS NOT ?", (model,))]
 
+    def backup(self, dest: str) -> None:
+        """Consistent copy of the live database (safe while the server is running)."""
+        if os.path.exists(dest):
+            raise FileExistsError(f"{dest} already exists")
+        out = sqlite3.connect(dest)
+        try:
+            with self._lock:
+                self._db.backup(out)
+        finally:
+            out.close()
+
     def stats(self) -> dict[str, Any]:
         with self._lock:
             q = lambda sql, *a: self._db.execute(sql, a).fetchall()  # noqa: E731

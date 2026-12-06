@@ -229,3 +229,13 @@ def test_prune_only_old_unimportant_never_recalled(mem):
     assert mem.store.count() == 4
     mem.prune(older_than_days=30)
     assert mem.get(victim.id) is None and all(mem.get(i.id) for i in (keep_imp, keep_new, used))
+
+
+def test_backup_is_a_usable_copy(mem, tmp_path):
+    mem.add("The user keeps backups")
+    dest = str(tmp_path / "copy.db")
+    mem.backup(dest)
+    with Memory(dest) as copy:
+        assert copy.search("backups")
+    with pytest.raises(FileExistsError):
+        mem.backup(dest)                      # never overwrite silently

@@ -205,6 +205,9 @@ class Memory:
                 self.store.delete(m.id)
         return victims
 
+    def backup(self, dest: str) -> None:
+        self.store.backup(dest)
+
     def stats(self) -> dict[str, Any]:
         """Counts by kind/namespace, embedding coverage, database size."""
         return self.store.stats()
