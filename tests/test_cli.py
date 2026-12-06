@@ -1,0 +1,39 @@
+import json
+
+from remember.cli import main
+
+
+def run(db, *args, capsys):
+    rc = main(["--db", str(db), *args])
+    return rc, capsys.readouterr().out
+
+
+def test_cli_full_lifecycle(tmp_path, capsys):
+    db = tmp_path / "c.db"
+    rc, out = run(db, "--json", "add", "The user prefers dark mode", "--kind", "preference", capsys=capsys)
+    mid = json.loads(out)[0]["id"]
+    assert rc == 0
+
+    _, out = run(db, "--json", "search", "dark mode", capsys=capsys)
+    assert json.loads(out)[0]["id"] == mid
+
+    rc, out = run(db, "edit", mid[:6], "The user prefers light mode", capsys=capsys)
+    assert rc == 0 and "light mode" in out
+    _, out = run(db, "get", mid, capsys=capsys)
+    assert "dark mode -> The user prefers light mode" in out        # history shows the edit
+
+    _, out = run(db, "observe", "My name is Sam", capsys=capsys)
+    assert "added" in out
+    _, out = run(db, "recall", "what is my name", capsys=capsys)
+    assert "Sam" in out
+
+    run(db, "export", str(tmp_path / "x.jsonl"), capsys=capsys)
+    assert len((tmp_path / "x.jsonl").read_text().splitlines()) == 2
+
+    rc, out = run(db, "rm", mid, capsys=capsys)
+    assert rc == 0 and "deleted" in out
+    assert run(db, "rm", mid, capsys=capsys)[0] == 1
+    assert run(db, "clear", capsys=capsys)[0] == 1            # refuses without --yes
+    rc, out = run(db, "clear", "--yes", capsys=capsys)
+    assert "deleted 1" in out
+    assert "(no memories)" in run(db, "list", capsys=capsys)[1]

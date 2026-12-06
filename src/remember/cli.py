@@ -1,0 +1,165 @@
+"""Command line interface: `remember add|search|list|get|edit|rm|clear|observe|export|import|reindex|stats|serve`."""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import logging
+import os
+import sys
+from typing import Any, Optional
+
+from .engine import Memory, default_db_path
+from .llm import LLMClient
+from .store import AmbiguousId
+
+
+def _fmt_time(ts: Optional[float]) -> str:
+    return dt.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts else "-"
+
+
+def _print_items(items: list[dict[str, Any]], as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(items, indent=2, ensure_ascii=False))
+        return
+    if not items:
+        print("(no memories)")
+    for d in items:
+        extra = f"  score={d['score']}" if "score" in d else ""
+        print(f"{d['id']}  [{d['kind']}, {d['importance']:.1f}, {_fmt_time(d['updated_at'])}]{extra}\n    {d['content']}")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="remember", description="Offline persistent memory for local LLMs.")
+    p.add_argument("--db", help=f"database path (default: $REMEMBER_DB or {default_db_path()})")
+    p.add_argument("-n", "--namespace", default=os.environ.get("REMEMBER_NAMESPACE", "default"),
+                   help="memory namespace, e.g. a user or agent name (default: default)")
+    p.add_argument("--base-url", default=os.environ.get("REMEMBER_BASE_URL"),
+                   help="local model server: ollama | lmstudio | llamacpp | http://host:port/v1")
+    p.add_argument("--embed-model", default=os.environ.get("REMEMBER_EMBED_MODEL"),
+                   help="embedding model for semantic search (optional)")
+    p.add_argument("--extract-model", default=os.environ.get("REMEMBER_EXTRACT_MODEL"),
+                   help="model used to extract facts automatically (optional)")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    a = sub.add_parser("add", help="store a memory"); a.add_argument("content")
+    a.add_argument("--kind", default="fact", choices=["fact", "preference", "event", "note"])
+    a.add_argument("--importance", type=float, default=0.5)
+    s = sub.add_parser("search", help="find relevant memories"); s.add_argument("query")
+    s.add_argument("-k", "--limit", type=int, default=5)
+    sub.add_parser("recall", help="print the block that would be injected into a prompt").add_argument("query")
+    l = sub.add_parser("list", help="list memories"); l.add_argument("--limit", type=int, default=50)
+    l.add_argument("--all", action="store_true", help="every namespace")
+    sub.add_parser("get", help="show one memory with its history").add_argument("id")
+    e = sub.add_parser("edit", help="edit a memory"); e.add_argument("id")
+    e.add_argument("content", nargs="?"); e.add_argument("--kind"); e.add_argument("--importance", type=float)
+    r = sub.add_parser("rm", help="delete memories"); r.add_argument("ids", nargs="+")
+    c = sub.add_parser("clear", help="delete every memory in the namespace"); c.add_argument("--yes", action="store_true")
+    o = sub.add_parser("observe", help="extract and store facts from text"); o.add_argument("text")
+    x = sub.add_parser("export", help="write memories to JSONL"); x.add_argument("path")
+    i = sub.add_parser("import", help="load memories from JSONL"); i.add_argument("path")
+    sub.add_parser("reindex", help="(re)compute embeddings for all memories")
+    sub.add_parser("stats", help="counts per namespace")
+
+    v = sub.add_parser("serve", help="run the memory-augmented OpenAI-compatible proxy + REST API")
+    v.add_argument("--upstream", default=os.environ.get("REMEMBER_UPSTREAM", "ollama"),
+                   help="model server to forward to: ollama | lmstudio | llamacpp | URL (default: ollama)")
+    v.add_argument("--host", default="127.0.0.1"); v.add_argument("--port", type=int, default=8765)
+    v.add_argument("--extract", default="auto", choices=["auto", "llm", "heuristic", "off"])
+    v.add_argument("--recall-limit", type=int, default=5)
+    return p
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    args = build_parser().parse_args(argv)
+    logging.basicConfig(level=logging.INFO if args.cmd == "serve" else logging.WARNING,
+                        format="%(asctime)s %(name)s %(message)s")
+    if args.cmd == "serve" and not args.base_url:
+        args.base_url = args.upstream           # one flag is enough for the common case
+    llm = LLMClient(args.base_url) if args.base_url else None
+    mode = args.extract if args.cmd == "serve" else ("auto" if llm else "heuristic")
+    mem = Memory(args.db, namespace=args.namespace, llm=llm, embed_model=args.embed_model,
+                 extract_model=args.extract_model, extract=mode)
+    try:
+        return _run(args, mem)
+    except AmbiguousId as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    except (ValueError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    finally:
+        mem.close()
+
+
+def _run(args: argparse.Namespace, mem: Memory) -> int:
+    j = args.json
+    if args.cmd == "add":
+        _print_items([mem.add(args.content, kind=args.kind, importance=args.importance, source="cli").to_dict()], j)
+    elif args.cmd == "search":
+        _print_items([r.to_dict() for r in mem.search(args.query, limit=args.limit)], j)
+    elif args.cmd == "recall":
+        print(mem.recall(args.query) or "(nothing relevant)")
+    elif args.cmd == "list":
+        _print_items([m.to_dict() for m in mem.list(namespace="*" if args.all else None, limit=args.limit)], j)
+    elif args.cmd == "get":
+        it = mem.get(args.id)
+        if not it:
+            print("not found", file=sys.stderr); return 1
+        _print_items([it.to_dict()], j)
+        if not j:
+            for h in mem.store.history(it.id):
+                print(f"    {_fmt_time(h['ts'])} {h['event']}: {h['old'] or ''} -> {h['new'] or ''}")
+    elif args.cmd == "edit":
+        if args.content is None and args.kind is None and args.importance is None:
+            print("nothing to change", file=sys.stderr); return 1
+        it = mem.update(args.id, content=args.content, kind=args.kind, importance=args.importance)
+        if not it:
+            print("not found", file=sys.stderr); return 1
+        _print_items([it.to_dict()], j)
+    elif args.cmd == "rm":
+        rc = 0
+        for mid in args.ids:
+            ok = mem.delete(mid)
+            print(f"{'deleted' if ok else 'not found'}: {mid}")
+            rc |= 0 if ok else 1
+        return rc
+    elif args.cmd == "clear":
+        if not args.yes:
+            print(f"refusing: this deletes all memories in namespace '{mem.namespace}'. Re-run with --yes.", file=sys.stderr)
+            return 1
+        print(f"deleted {mem.clear(mem.namespace)} memories")
+    elif args.cmd == "observe":
+        evs = mem.observe(args.text, source="cli")
+        if j:
+            print(json.dumps(evs, indent=2, ensure_ascii=False))
+        else:
+            print("\n".join(f"{e['action']}: {e['memory']['content']}" for e in evs) or "(nothing worth remembering)")
+    elif args.cmd == "export":
+        print(f"exported {mem.export_jsonl(args.path, mem.namespace if args.namespace != 'default' else None)} memories")
+    elif args.cmd == "import":
+        print(f"imported {mem.import_jsonl(args.path)} memories")
+    elif args.cmd == "reindex":
+        print(f"embedded {mem.reindex()} memories")
+    elif args.cmd == "stats":
+        rows = mem.store.namespaces()
+        print(json.dumps(dict(rows)) if j else "\n".join(f"{n}: {c}" for n, c in rows) or "(empty)")
+        if not j:
+            print(f"db: {mem.store.path}")
+    elif args.cmd == "serve":
+        from .server import serve
+        srv = serve(mem, args.upstream, args.host, args.port, recall_limit=args.recall_limit)
+        print(f"remember proxy on http://{args.host}:{args.port}/v1  ->  {srv.upstream.geturl()}\n"
+              f"memories: {mem.store.path}  (Ctrl+C to stop)")
+        try:
+            srv.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            srv.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,133 @@
+import http.client
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from remember import Memory
+from remember.server import inject_memory, serve
+
+
+class Upstream(BaseHTTPRequestHandler):
+    """Fake Ollama/LM Studio: echoes what it received; streams SSE when asked."""
+    seen: list = []
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        data = json.dumps({"data": [{"id": "fake-model"}]}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        Upstream.seen.append((self.path, body, self.headers.get("Authorization")))
+        if self.path.endswith("/chat/completions") and body.get("stream"):
+            self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+            for w in ("Hel", "lo"):
+                self.wfile.write(f'data: {{"choices":[{{"delta":{{"content":"{w}"}}}}]}}\n\n'.encode()); self.wfile.flush()
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
+        data = json.dumps({"choices": [{"message": {"role": "assistant", "content": "ok"}}]}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+
+
+@pytest.fixture
+def stack(tmp_path):
+    Upstream.seen = []
+    up = HTTPServer(("127.0.0.1", 0), Upstream)
+    threading.Thread(target=up.serve_forever, daemon=True).start()
+    mem = Memory(str(tmp_path / "s.db"), extract="heuristic")
+    srv = serve(mem, f"http://127.0.0.1:{up.server_port}/v1", port=0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield srv, mem
+    srv.shutdown(); srv.server_close(); up.shutdown(); mem.close()
+
+
+def call(srv, method, path, body=None, headers=None):
+    c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=10)
+    c.request(method, path, json.dumps(body) if body is not None else None,
+              {"Content-Type": "application/json", **(headers or {})})
+    r = c.getresponse()
+    data = r.read()
+    c.close()
+    return r.status, (json.loads(data) if data and r.getheader("Content-Type", "").startswith("application/json") else data)
+
+
+def test_inject_memory_merges_into_system_prompt():
+    out = inject_memory([{"role": "system", "content": "Be brief."}, {"role": "user", "content": "hi"}], "MEM")
+    assert out[0]["content"] == "Be brief.\n\nMEM" and len(out) == 2
+    out = inject_memory([{"role": "user", "content": "hi"}], "MEM")
+    assert out[0] == {"role": "system", "content": "MEM"}
+
+
+def test_chat_injects_memory_and_learns(stack):
+    srv, mem = stack
+    mem.add("The user's cat is named Whiskers", importance=0.8)
+    status, body = call(srv, "POST", "/v1/chat/completions",
+                        {"model": "m", "messages": [{"role": "user", "content": "What is my cat called? Also, my name is Sam."}]},
+                        {"Authorization": "Bearer abc"})
+    assert status == 200 and body["choices"][0]["message"]["content"] == "ok"
+    path, sent, auth = Upstream.seen[-1]
+    assert path == "/v1/chat/completions" and auth == "Bearer abc"
+    assert sent["messages"][0]["role"] == "system" and "Whiskers" in sent["messages"][0]["content"]
+    srv.worker.shutdown(wait=True)                              # wait for background extraction
+    assert any("Sam" in m.content for m in mem.list())
+
+
+def test_streaming_passthrough(stack):
+    srv, mem = stack
+    c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=10)
+    c.request("POST", "/v1/chat/completions", json.dumps({"model": "m", "stream": True,
+              "messages": [{"role": "user", "content": "hi"}]}), {"Content-Type": "application/json"})
+    r = c.getresponse()
+    data = r.read().decode()
+    assert r.status == 200 and "Hel" in data and data.rstrip().endswith("[DONE]")
+
+
+def test_disable_header_skips_memory_and_learning(stack):
+    srv, mem = stack
+    mem.add("The user's cat is named Whiskers")
+    call(srv, "POST", "/v1/chat/completions", {"model": "m", "messages": [{"role": "user", "content": "my cat? My name is Zed"}]},
+         {"X-Remember-Disable": "1"})
+    assert Upstream.seen[-1][1]["messages"] == [{"role": "user", "content": "my cat? My name is Zed"}]
+    srv.worker.shutdown(wait=True)
+    assert not any("Zed" in m.content for m in mem.list())
+
+
+def test_other_v1_routes_forwarded(stack):
+    srv, _ = stack
+    status, body = call(srv, "GET", "/v1/models")
+    assert status == 200 and body["data"][0]["id"] == "fake-model"
+
+
+def test_upstream_down_gives_502(tmp_path):
+    mem = Memory(str(tmp_path / "x.db"))
+    srv = serve(mem, "http://127.0.0.1:9/v1", port=0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        status, body = call(srv, "POST", "/v1/chat/completions", {"model": "m", "messages": [{"role": "user", "content": "hi"}]})
+        assert status == 502 and "unreachable" in body["error"]
+    finally:
+        srv.shutdown(); srv.server_close(); mem.close()
+
+
+def test_rest_crud_and_namespaces(stack):
+    srv, _ = stack
+    s, created = call(srv, "POST", "/memories", {"content": "The user likes jazz", "importance": 0.9})
+    assert s == 201
+    mid = created["id"]
+    assert call(srv, "GET", f"/memories/{mid}")[1]["content"] == "The user likes jazz"
+    assert call(srv, "PATCH", f"/memories/{mid}", {"content": "The user likes bebop jazz"})[1]["content"].endswith("bebop jazz")
+    assert call(srv, "POST", "/search", {"query": "bebop"})[1]["results"][0]["id"] == mid
+    assert call(srv, "GET", "/search?q=bebop&limit=1")[1]["results"][0]["id"] == mid
+    call(srv, "POST", "/memories", {"content": "bob likes rock"}, {"X-Remember-Namespace": "bob"})
+    assert len(call(srv, "GET", "/memories")[1]["memories"]) == 1
+    assert len(call(srv, "GET", "/memories", headers={"X-Remember-Namespace": "bob"})[1]["memories"]) == 1
+    assert call(srv, "DELETE", f"/memories/{mid}")[0] == 200
+    assert call(srv, "GET", f"/memories/{mid}")[0] == 404
+    assert call(srv, "POST", "/memories", {"content": ""})[0] == 400
+    assert call(srv, "GET", "/health")[1]["ok"] is True

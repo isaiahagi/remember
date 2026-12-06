@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "remember-memory"
+version = "0.1.0"
+description = "Lightweight, offline, persistent memory for local LLMs and agents (Ollama, LM Studio, llama.cpp)."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = []          # stdlib only: sqlite3 (FTS5), http.server, urllib
+keywords = ["llm", "memory", "ollama", "lm-studio", "llama.cpp", "local-ai", "agents"]
+
+[project.optional-dependencies]
+fast = ["numpy"]           # faster vector search when embeddings are enabled
+dev = ["pytest"]
+
+[project.scripts]
+remember = "remember.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
