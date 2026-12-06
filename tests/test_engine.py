@@ -239,3 +239,16 @@ def test_backup_is_a_usable_copy(mem, tmp_path):
         assert copy.search("backups")
     with pytest.raises(FileExistsError):
         mem.backup(dest)                      # never overwrite silently
+
+
+def test_repair_rebuilds_a_damaged_search_index(mem):
+    it = mem.add("The user collects vintage synthesizers")
+    assert mem.check() == []
+    # simulate index damage: drop the row from FTS only
+    with mem.store._db:
+        mem.store._db.execute("INSERT INTO memories_fts(memories_fts, rowid, content) VALUES('delete', "
+                              "(SELECT seq FROM memories WHERE id=?), ?)", (it.id, it.content))
+    assert mem.search("synthesizers") == []
+    assert mem.check() != []
+    assert mem.repair() == []
+    assert mem.search("synthesizers")[0].memory.id == it.id

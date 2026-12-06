@@ -287,6 +287,24 @@ class Store:
             return [(r["id"], r["content"]) for r in self._db.execute(
                 "SELECT id, content FROM memories WHERE embedding IS NULL OR embed_model IS NOT ?", (model,))]
 
+    def check(self) -> list[str]:
+        """Integrity problems, empty if healthy: SQLite structure plus FTS index vs table agreement."""
+        problems: list[str] = []
+        with self._lock:
+            for (msg,) in self._db.execute("PRAGMA integrity_check"):
+                if msg != "ok":
+                    problems.append(f"sqlite: {msg}")
+            try:
+                self._db.execute("INSERT INTO memories_fts(memories_fts, rank) VALUES('integrity-check', 1)")
+            except sqlite3.DatabaseError as e:
+                problems.append(f"search index: {e}")
+        return problems
+
+    def rebuild_index(self) -> None:
+        """Recreate the full-text index from the memories table."""
+        with self._lock, self._db:
+            self._db.execute("INSERT INTO memories_fts(memories_fts) VALUES('rebuild')")
+
     def backup(self, dest: str) -> None:
         """Consistent copy of the live database (safe while the server is running)."""
         if os.path.exists(dest):

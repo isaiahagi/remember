@@ -60,3 +60,13 @@ def test_cli_consolidate_and_prune(tmp_path, capsys):
     assert "1 duplicate(s) merged" in out
     _, out = run(db, "prune", "--older-than-days", "1", capsys=capsys)
     assert "0 stale" in out
+
+
+def test_cli_repair_and_backup(tmp_path, capsys):
+    db = tmp_path / "r.db"
+    run(db, "add", "The user likes tea", capsys=capsys)
+    rc, out = run(db, "repair", capsys=capsys)
+    assert rc == 0 and "database healthy" in out
+    rc, out = run(db, "backup", str(tmp_path / "bk.db"), capsys=capsys)
+    assert rc == 0 and (tmp_path / "bk.db").exists()
+    assert run(db, "backup", str(tmp_path / "bk.db"), capsys=capsys)[0] == 1   # exists -> error

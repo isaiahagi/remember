@@ -205,6 +205,14 @@ class Memory:
                 self.store.delete(m.id)
         return victims
 
+    def check(self) -> list[str]:
+        return self.store.check()
+
+    def repair(self) -> list[str]:
+        """Rebuild the search index; returns problems that remain (empty = healthy)."""
+        self.store.rebuild_index()
+        return self.store.check()
+
     def backup(self, dest: str) -> None:
         self.store.backup(dest)
 
