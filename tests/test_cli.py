@@ -116,3 +116,11 @@ def test_cli_kind_and_namespace_filters(tmp_path, capsys):
     assert len(json.loads(out)) == 2
     _, out = run(db, "--json", "list", "--kind", "fact", "--order", "oldest", capsys=capsys)
     assert len(json.loads(out)) == 1
+
+
+def test_log_level_flag(tmp_path, capsys):
+    import logging
+    rc, _ = run(tmp_path / "l.db", "--log-level", "debug", "stats", capsys=capsys)
+    assert rc == 0 and logging.getLogger().level == logging.DEBUG
+    run(tmp_path / "l.db", "stats", capsys=capsys)
+    assert logging.getLogger().level == logging.WARNING

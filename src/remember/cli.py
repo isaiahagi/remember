@@ -43,6 +43,8 @@ def build_parser(cfg: Optional[dict] = None) -> argparse.ArgumentParser:
     p.add_argument("--extract-model", default=os.environ.get("REMEMBER_EXTRACT_MODEL") or cfg.get("extract_model"),
                    help="model used to extract facts automatically (optional)")
     p.add_argument("--json", action="store_true", help="machine-readable output")
+    p.add_argument("--log-level", choices=["debug", "info", "warning", "error"],
+                   help="logging verbosity (default: info for serve, warning otherwise)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     a = sub.add_parser("add", help="store a memory"); a.add_argument("content")
@@ -98,8 +100,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 2
     args = build_parser(cfg).parse_args(argv)
-    logging.basicConfig(level=logging.INFO if args.cmd == "serve" else logging.WARNING,
-                        format="%(asctime)s %(name)s %(message)s")
+    level = getattr(logging, args.log_level.upper()) if args.log_level else (
+        logging.INFO if args.cmd == "serve" else logging.WARNING)
+    logging.basicConfig(level=level, format="%(asctime)s %(name)s %(message)s", force=True)
     if args.cmd == "serve" and not args.base_url:
         args.base_url = args.upstream           # one flag is enough for the common case
     llm = LLMClient(args.base_url) if args.base_url else None
