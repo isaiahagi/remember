@@ -24,6 +24,7 @@ from .llm import resolve_base_url
 from .store import AmbiguousId
 
 log = logging.getLogger("remember.server")
+CHAT_PATHS = ("/v1/chat/completions", "/api/chat")   # OpenAI-style and Ollama-native chat
 MAX_BODY = 16 * 1024 * 1024   # bytes; requests larger than this get 413
 HOP = {"connection", "keep-alive", "transfer-encoding", "content-length", "te", "trailer", "upgrade",
        "proxy-authenticate", "proxy-authorization", "host", "content-encoding"}
@@ -116,7 +117,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(401, {"error": "missing or invalid API key (Authorization: Bearer <key> or X-Remember-Key)"})
             if path == "/memories" or path.startswith("/memories/") or path == "/search":
                 return self._rest(method, path, q)
-            if path == "/v1/chat/completions" and method == "POST":
+            if path in CHAT_PATHS and method == "POST":
                 return self._chat()
             return self._forward(method, self.path, self._body())
         except BadRequest as e:
@@ -214,7 +215,7 @@ class Handler(BaseHTTPRequestHandler):
         up = self.server.upstream
         base = up.path.rstrip("/")
         rel = path[len("/v1"):] if path.startswith("/v1") else path
-        target = base + rel
+        target = path if path.startswith("/api/") else base + rel   # Ollama-native API lives at the origin root
         Conn = http.client.HTTPSConnection if up.scheme == "https" else http.client.HTTPConnection
         headers = {k: v for k, v in self.headers.items()
                    if k.lower() not in HOP and not k.lower().startswith("x-remember")}

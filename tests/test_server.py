@@ -167,3 +167,14 @@ def test_api_key_protects_rest_and_proxy(tmp_path):
         assert call(srv, "POST", "/v1/chat/completions", chat, {"Authorization": "Bearer s3cret"})[0] == 200
     finally:
         srv.shutdown(); srv.server_close(); up.shutdown(); mem.close()
+
+
+def test_ollama_native_api_chat_gets_memory(stack):
+    srv, mem = stack
+    mem.add("The user's favourite editor is Neovim", importance=0.8)
+    status, _ = call(srv, "POST", "/api/chat", {"model": "m", "stream": False,
+                     "messages": [{"role": "user", "content": "which editor do I like?"}]})
+    assert status == 200
+    path, sent, _ = Upstream.seen[-1]
+    assert path == "/api/chat"                    # origin-root path, not /v1/api/chat
+    assert "Neovim" in sent["messages"][0]["content"]
